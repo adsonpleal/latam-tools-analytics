@@ -1,0 +1,7 @@
+# pnpm blocks dependency build scripts by default; these fetch a platform binary in theirs.
+allowBuilds:
+  workerd: true
+  esbuild: true
+  sharp: false
+  protobufjs: false
+  "@firebase/util": false

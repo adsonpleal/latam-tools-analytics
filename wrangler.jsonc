@@ -1,0 +1,52 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "latam-analytics",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-08-22",
+  "workers_dev": false,
+
+  // A custom domain, unlike the zone routes of `short` and `latam-social`: those sit in
+  // front of a DNS record that already existed. `analytics` has none, and a custom domain
+  // creates the record and the certificate by itself on the first deploy.
+  "routes": [{ "pattern": "analytics.latam-tools.com.br", "custom_domain": true }],
+
+  // The dashboard and lt.js are static assets and never reach the Worker; only /api/* does.
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "latam-analytics",
+      "database_id": "942a88e4-ad4c-4634-8ef3-857905c0678c",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Per IP. One flush is at most 50 events and a busy visitor flushes every ~2 s, so a
+  // person never gets near this and a script in a loop hits it at once.
+  "ratelimits": [
+    { "name": "INGEST_LIMIT", "namespace_id": "4201", "simple": { "limit": 120, "period": 60 } }
+  ],
+
+  // Daily, off the hour: deletes events past RETENTION_DAYS.
+  "triggers": { "crons": ["23 5 * * *"] },
+
+  "vars": {
+    // Sign-in reuses the issues board's Firebase project; its id is public by design.
+    "FIREBASE_PROJECT": "issues-latam-tools",
+    // D1 stops accepting writes at 10 GB, so events cannot be kept forever.
+    "RETENTION_DAYS": "395",
+    // "1" only in .dev.vars: accepts events from http://localhost as project `dev`.
+    "ALLOW_LOCALHOST": "0"
+  },
+  // Secrets, so they stay out of a public repository:
+  //   ADMIN_EMAIL  the one Google account that can open the dashboard (`wrangler secret put`)
+  //   AGENT_TOKEN  what agents read with (`pnpm agent-token`)
+
+  "observability": { "enabled": true },
+  "dev": { "port": 8791 }
+}
