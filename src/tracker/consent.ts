@@ -4,7 +4,11 @@
  * It lives inside lt.js and not in each site because the answer is shared: it goes in a cookie of
  * the parent domain, so whoever answers on the simulator is not asked again on the issue board.
  *
- * Both answers are one click and look the same. A refusal that is harder to find than the
+ * The words and the behaviour are the same everywhere; the looks are each site's own. A site styles
+ * `lt-consent::part(box | text | link | actions | button)` in its stylesheet, with its own
+ * variables. What is below is only what a site that says nothing gets.
+ *
+ * Both answers are one click and look the same, which is why they share one part. A refusal that is harder to find than the
  * acceptance is not a free choice, and a consent that was not free does not count.
  */
 const PRIVACY_URL = "https://latam-tools.com.br/privacidade";
@@ -34,12 +38,12 @@ const TEXT = {
 };
 
 const CSS = `
-:host { all: initial; }
+:host { all: initial; font-family: inherit; font-synthesis: inherit; color-scheme: inherit; }
 section {
   position: fixed; z-index: 2147483647; left: 16px; right: 16px; bottom: 16px; margin: 0 auto; max-width: 560px;
   box-sizing: border-box; padding: 16px 18px; border-radius: 12px; border: 1px solid #3a4150;
   background: #171b23; color: #eef1f6; box-shadow: 0 10px 40px rgb(0 0 0 / .45);
-  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px; line-height: 1.5;
 }
 p { margin: 0 0 12px; }
 a { color: #8ebcf5; }
@@ -67,9 +71,9 @@ export function ask(answer: (accepted: boolean) => void): void {
   const lang = document.documentElement.lang.slice(0, 2);
   const t = TEXT[lang === "es" || lang === "en" ? lang : "pt"];
 
-  const host = document.createElement("div");
+  const host = document.createElement("lt-consent");
   host.setAttribute("data-lt-ignore", ""); // the question is not part of what gets measured
-  // A shadow root, because this has to look the same on top of six different stylesheets.
+  // A shadow root, so that a site's loose `button` or `p` rules only reach it on purpose.
   const root = host.attachShadow({ mode: "open" });
   const style = document.createElement("style");
   style.textContent = CSS;
@@ -78,18 +82,23 @@ export function ask(answer: (accepted: boolean) => void): void {
   // Not a modal dialog: the tool underneath stays usable while the question waits.
   section.setAttribute("role", "region");
   section.setAttribute("aria-label", t.label);
+  section.setAttribute("part", "box");
   const p = document.createElement("p");
+  p.setAttribute("part", "text");
   const more = document.createElement("a");
   more.href = PRIVACY_URL;
   more.target = "_blank";
   more.rel = "noopener";
   more.textContent = t.more;
+  more.setAttribute("part", "link");
   p.append(`${t.body} `, more);
 
   const buttons = document.createElement("div");
+  buttons.setAttribute("part", "actions");
   for (const accepted of [false, true]) {
     const button = document.createElement("button");
     button.type = "button";
+    button.setAttribute("part", "button");
     button.textContent = accepted ? t.yes : t.no;
     button.dataset["answer"] = accepted ? "yes" : "no";
     button.addEventListener("click", () => {

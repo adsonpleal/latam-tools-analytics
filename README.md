@@ -37,6 +37,15 @@ notice shows and can be answered, but nothing is recorded. On localhost the scri
 | `data-lt-ignore` | nothing inside is captured |
 | `data-lt-consent` | clicking it asks the cookie question again |
 
+The cookie notice wears the site's own design. Style it in the site's stylesheet, with the site's
+variables, through its parts: `box`, `text`, `link`, `actions` and `button`.
+
+```css
+lt-consent::part(box) { background: var(--surface); border-radius: var(--radius); }
+```
+
+The two answers share the `button` part on purpose: refusing has to be as easy to see as accepting.
+
 ## Who can do what
 
 **Sending** needs no key. A key inside a public page is public, so it would only look like

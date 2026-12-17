@@ -119,6 +119,12 @@ describe("consent", () => {
     }
   });
 
+  it("leaves its looks to the site, with the same part for both answers", () => {
+    const site = open("https://visuais.latam-tools.com.br/", { jar: new CookieJar() });
+    const root = site.window.document.querySelector("lt-consent")!.shadowRoot!;
+    expect([...root.querySelectorAll("[part]")].map((e) => e.getAttribute("part"))).toEqual(["box", "text", "link", "actions", "button", "button"]);
+  });
+
   it("asks in the language of the page", () => {
     const site = open("https://simulador.latam-tools.com.br/", { jar: new CookieJar() });
     expect(banner(site)!.textContent).toContain("Recusar");
