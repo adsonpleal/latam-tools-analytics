@@ -51,9 +51,13 @@ function start(script: HTMLScriptElement): void {
   const endpoint = new URL("/api/ingest", script.src);
   const host = location.hostname;
   const ours = host === ROOT_DOMAIN || host.endsWith(`.${ROOT_DOMAIN}`);
-  // A site running on a developer's machine, or on a preview URL, loads the production script.
-  // It must not count as a visit. Localhost only talks to an analytics that is also local.
-  if (!ours && !(host === "localhost" && endpoint.hostname === "localhost")) return;
+  // A pull request's preview loads the production script too. It shows the notice, so it can be
+  // reviewed there, but nothing is ever recorded: a preview is not a visit. The answer stays in
+  // a cookie of that preview alone.
+  const preview = /\.(web\.app|workers\.dev|pages\.dev)$/.test(host);
+  // On a developer's machine it does nothing at all, or the notice would sit on top of every
+  // site's browser tests. Localhost only talks to an analytics that is also local.
+  if (!ours && !preview && !(host === "localhost" && endpoint.hostname === "localhost")) return;
 
   const scope = ours ? `; Domain=${ROOT_DOMAIN}; Secure` : "";
   const readCookie = (name: string): string | null => {
@@ -85,7 +89,7 @@ function start(script: HTMLScriptElement): void {
 
   function push(name: string, props?: Record<string, unknown>, page?: { u: string; r?: string }) {
     const answer = consent();
-    if (answer === "no") return;
+    if (preview || answer === "no") return;
     if (answer === "yes") {
       visitor = readId(VISITOR_COOKIE) ?? visitor; // another tab may have settled the id first
       // The cookie is gone, so thirty idle minutes went by: this is another session.
@@ -102,6 +106,7 @@ function start(script: HTMLScriptElement): void {
 
   function decide(accepted: boolean) {
     writeCookie(CONSENT_COOKIE, accepted ? "yes" : "no", COOKIE_MAX_AGE);
+    if (preview) return;
     // The server writes the same cookie again, in the form Safari keeps for longer than a week.
     void fetch(new URL("/api/consent", endpoint), { method: "POST", body: accepted ? "yes" : "no", credentials: "include" }).catch(() => {});
     if (accepted) {
@@ -240,14 +245,14 @@ function start(script: HTMLScriptElement): void {
 
   window.lt = {
     track: (name, props) => guard(() => push(name, props)),
-    id: () => (consent() === "yes" ? visitor : null),
+    id: () => (!preview && consent() === "yes" ? visitor : null),
     askConsent: () => guard(() => ask((accepted) => guard(() => decide(accepted)))),
   };
   pageview();
   // A response that was on its way when they refused can have put the id back.
   if (consent() === "no") writeCookie(VISITOR_COOKIE, "", 0);
   // Answered "yes" before, on any of the sites, but the id is gone (cleared, or expired).
-  if (consent() === "yes" && !readId(VISITOR_COOKIE)) writeCookie(VISITOR_COOKIE, visitor, COOKIE_MAX_AGE);
+  if (!preview && consent() === "yes" && !readId(VISITOR_COOKIE)) writeCookie(VISITOR_COOKIE, visitor, COOKIE_MAX_AGE);
   if (consent() !== "yes" && consent() !== "no") window.lt.askConsent();
 }
 

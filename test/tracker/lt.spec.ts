@@ -101,6 +101,24 @@ describe("consent", () => {
     expect(site.flush()).toEqual([]);
   });
 
+  it.each([
+    "https://issues-latam-tools--pr14-claude-analytics-53x2o3fx.web.app/",
+    "https://pr-15-ragnarecap.example.workers.dev/",
+  ])("asks on a preview, remembers the answer there and records nothing: %s", (url) => {
+    for (const answer of ["yes", "no"] as const) {
+      const jar = new CookieJar();
+      const site = open(url, { jar, body: "<button>x</button>" });
+      reply(site, answer);
+      site.window.document.querySelector("button")!.click();
+      site.window.lt!.track("something");
+      expect(site.flush()).toEqual([]);
+      expect(site.calls).toEqual([]);
+      expect(site.window.lt!.id()).toBeNull();
+      expect(site.window.document.cookie).toBe(`lt_consent=${answer}`);
+      expect(banner(open(url, { jar }))).toBeNull();
+    }
+  });
+
   it("asks in the language of the page", () => {
     const site = open("https://simulador.latam-tools.com.br/", { jar: new CookieJar() });
     expect(banner(site)!.textContent).toContain("Recusar");
@@ -135,7 +153,7 @@ describe("identity", () => {
   });
 });
 
-it.each(["http://localhost:5173/", "https://pr-12--visuais.web.app/", "https://notlatam-tools.com.br/"])(
+it.each(["http://localhost:5173/", "http://127.0.0.1:4200/", "https://notlatam-tools.com.br/", "https://web.app.example.com/"])(
   "does nothing on %s",
   (url) => {
     const site = open(url);

@@ -26,7 +26,8 @@ One line in `src/shared/sites.ts`, and this in the site's `<head>`, before its o
 ```
 
 Pageviews, clicks, choices in selects and checkboxes, and uncaught errors are captured from then
-on. Typed text never is. On localhost and preview URLs the script does nothing.
+on. Typed text never is. On a pull request's preview URL the cookie
+notice shows and can be answered, but nothing is recorded. On localhost the script does nothing.
 
 | In the page | What it does |
 |---|---|
