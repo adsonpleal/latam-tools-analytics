@@ -8,6 +8,7 @@ declare namespace Cloudflare {
     ADMIN_EMAIL: string;
     FIREBASE_PROJECT: string;
     RETENTION_DAYS: string;
+    CLICK_RETENTION_DAYS: string;
     ALLOW_LOCALHOST: string;
     AGENT_TOKEN?: string;
     MIGRATIONS: import("cloudflare:test").D1Migration[];

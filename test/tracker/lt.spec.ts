@@ -27,7 +27,7 @@ function open(url: string, { body = "", jar = answered(), src = "https://analyti
       calls.push(args);
       if (!state.online) return Promise.reject(new Error("offline"));
       if (String(args[0]).endsWith("/api/ingest")) sent.push(JSON.parse((args[1] as { body: string }).body) as WireBatch);
-      return Promise.resolve({ ok: true });
+      return Promise.resolve({ status: 204 });
     },
   });
   if (!window.crypto.randomUUID) Object.defineProperty(window.crypto, "randomUUID", { value: () => crypto.randomUUID() });
@@ -212,6 +212,34 @@ describe("clicks and choices", () => {
     ]);
   });
 
+  it("counts the same button pressed in a row as one event, until something else happens", () => {
+    const { window, flush } = open("https://visuais.latam-tools.com.br/", { body: "<button>Girar</button><button>Cor</button>" });
+    const [turn, color] = [...window.document.querySelectorAll("button")] as HTMLElement[];
+    for (const b of [turn!, turn!, turn!, color!, turn!]) b.click();
+    expect(flush().filter((e) => e.n === "click").map((c) => c.d)).toEqual([
+      { tag: "button", text: "Girar", n: 3 },
+      { tag: "button", text: "Cor" },
+      { tag: "button", text: "Girar" },
+    ]);
+  });
+
+  it("lets clicks wait for company, but nothing else", () => {
+    vi.useFakeTimers();
+    const site = open("https://visuais.latam-tools.com.br/", { body: "<button>Girar</button>" });
+    site.flush(); // the pageview, with jsdom's own timers
+    Object.assign(site.window, { setTimeout, clearTimeout });
+    const sent = () => site.sent.flatMap((b) => b.e).filter((e) => e.n !== "pageview").map((e) => e.n);
+    site.window.document.querySelector("button")!.click();
+    vi.advanceTimersByTime(5000);
+    expect(sent()).toEqual([]);
+    site.window.lt!.track("report_submitted");
+    vi.advanceTimersByTime(2000);
+    expect(sent()).toEqual(["click", "report_submitted"]);
+    site.window.document.querySelector("button")!.click();
+    vi.advanceTimersByTime(15_000);
+    expect(sent()).toHaveLength(3);
+  });
+
   it("records a choice and never what was typed", () => {
     const { window, flush } = open("https://simulador.latam-tools.com.br/", { body });
     const fire = (s: string, change: (el: never) => void) => {
@@ -241,6 +269,29 @@ it("reports uncaught errors, up to a ceiling", () => {
   expect(errors[0]!.d).toMatchObject({ message: "boom 0", source: "https://x/app.js:3:7" });
 });
 
+it("does not report the browser's own harmless warnings", () => {
+  const { window, flush } = open("https://simulador.latam-tools.com.br/");
+  for (const message of ["Script error.", "ResizeObserver loop completed with undelivered notifications."]) {
+    window.dispatchEvent(new window.ErrorEvent("error", { message }));
+  }
+  expect(flush().filter((e) => e.n === "error")).toEqual([]);
+});
+
+it("keeps what the server was too busy to take", async () => {
+  const site = open("https://latam-tools.com.br/");
+  let status = 500;
+  Object.assign(site.window, {
+    fetch: (_: unknown, init: { body: string }) => {
+      if (status < 500) site.sent.push(JSON.parse(init.body) as WireBatch);
+      return Promise.resolve({ status });
+    },
+  });
+  site.flush();
+  await new Promise((r) => setTimeout(r, 0));
+  status = 204;
+  expect(site.flush().map((e) => e.n)).toEqual(["pageview"]);
+});
+
 it("keeps events while offline and sends them later, with the same ids", async () => {
   const site = open("https://latam-tools.com.br/", { online: false });
   site.flush();
@@ -249,7 +300,7 @@ it("keeps events while offline and sends them later, with the same ids", async (
   Object.assign(site.window, {
     fetch: (_: unknown, init: { body: string }) => {
       site.sent.push(JSON.parse(init.body) as WireBatch);
-      return Promise.resolve();
+      return Promise.resolve({ status: 204 });
     },
   });
   site.window.lt!.track("later");

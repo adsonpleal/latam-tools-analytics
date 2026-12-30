@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { expire } from "../../src/worker/index";
 import { ingest } from "../../src/worker/ingest";
+import { rollUp } from "../../src/worker/rollup";
 
 const SITE = "https://simulador.latam-tools.com.br";
 const API = "https://analytics.latam-tools.com.br";
@@ -15,7 +16,7 @@ const SELF = { fetch: (url: string, init?: RequestInit) => exports.default.fetch
 let ip = 0;
 beforeEach(async () => {
   ip++; // a fresh rate-limit bucket per test
-  await env.DB.batch([env.DB.prepare("DELETE FROM events"), env.DB.prepare("DELETE FROM visitors")]);
+  await env.DB.batch(["events", "visitors", "visits", "top_days"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 const event = (over: object = {}) => ({ i: crypto.randomUUID(), n: "click", t: Date.now(), p: "/", ...over });
@@ -228,6 +229,7 @@ describe("dashboards", () => {
     const boards = (await (await call("GET", "/api/dashboards")).json()) as { panels: { title: string; sql: string }[] }[];
     expect(boards.length).toBeGreaterThan(0);
     for (const panel of boards.flatMap((b) => b.panels)) {
+      expect(panel.sql, `${panel.title} reads every click`).toMatch(/FROM visits|name = '/);
       const r = await call("POST", "/api/query", { sql: panel.sql });
       expect(r.status, `${panel.title}: ${await r.clone().text()}`).toBe(200);
     }
@@ -249,6 +251,72 @@ describe("visitors", () => {
   it("404s a stranger", async () => {
     expect((await call("GET", `/api/visitors/${S}`)).status).toBe(404);
   });
+});
+
+describe("summaries", () => {
+  const H = 3_600_000;
+  // The middle of an hour two days ago, so nothing here straddles an hour by accident.
+  const noon = Math.floor(Date.now() / 86_400_000 - 2) * 86_400_000 + 15 * H + H / 2;
+  const at = (now: number, events: unknown[], origin = SITE) =>
+    ingest(
+      new Request(`${API}/api/ingest`, {
+        method: "POST",
+        headers: { Origin: origin, "User-Agent": CHROME, "CF-Connecting-IP": `10.0.0.${ip}` },
+        body: JSON.stringify({ v: V, s: S, now, e: events }),
+      }),
+      env,
+      now,
+    );
+  const table = async (name: string) => (await env.DB.prepare(`SELECT * FROM ${name}`).all()).results;
+
+  it("keeps one row per session and hour, and counts a retried batch once", async () => {
+    const first = [
+      event({ n: "pageview", t: noon, r: "https://www.google.com/search?q=x" }),
+      event({ t: noon, d: { text: "Girar", n: 4 } }),
+    ];
+    await at(noon, first);
+    await at(noon, first);
+    await at(noon + 60_000, [...first, event({ n: "error", t: noon + 60_000 }), event({ n: "pageview", t: noon + 60_000, r: `${SITE}/` })]);
+    await at(noon + H, [event({ t: noon + H })]);
+    expect(await table("visits")).toMatchObject([
+      { ts: noon - H / 2, project: "simulador", visitor_id: V, session_id: S, referrer: "www.google.com", pageviews: 2, clicks: 4, errors: 1 },
+      { ts: noon + H / 2, referrer: null, pageviews: 0, clicks: 1, errors: 0 },
+    ]);
+  });
+
+  it("does not believe an absurd number of clicks", async () => {
+    await at(noon, [1e9, -5, "9", 2.5].map((n) => event({ t: noon, d: { text: "x", n } })));
+    expect(await table("visits")).toMatchObject([{ clicks: 1003 }]);
+    expect((await rows()).map((r) => r["props"]).sort()).toEqual(['{"text":"x","n":1000}', ...Array(3).fill('{"text":"x"}')].sort());
+  });
+
+  it("adds up the whole days once, and the panel joins them to today without counting twice", async () => {
+    const now = Date.now();
+    await at(noon, [event({ t: noon, d: { text: "Girar", n: 4 } }), event({ n: "pageview", t: noon, p: "/a" })]);
+    await at(now, [event({ t: now, d: { text: "Girar" } })]);
+    expect(await rollUp(env)).toBe(2);
+    expect(await table("top_days")).toMatchObject([
+      { name: "click", project: "simulador", label: "Girar", total: 4, visitors: 1 },
+      { name: "pageview", label: "/a", total: 1, visitors: 1 },
+    ]);
+    const boards = (await (await call("GET", "/api/dashboards")).json()) as { panels: { title: string; sql: string }[] }[];
+    const { sql } = boards.flatMap((b) => b.panels).find((p) => p.title === "Onde mais clicam")!;
+    const r = (await (await call("POST", "/api/query", { sql, days: 7 })).json()) as { rows: object[] };
+    expect(r.rows).toMatchObject([{ projeto: "simulador", onde: "Girar", cliques: 5 }]);
+  });
+
+  it("deletes the clicks long before the rest", async () => {
+    await at(noon, [event({ t: noon }), event({ n: "pageview", t: noon })]);
+    expect(await expire(env, noon + 31 * 86_400_000)).toBe(1);
+    expect(await rows()).toMatchObject([{ name: "pageview" }]);
+  });
+});
+
+it("describes every event name but the clicks", async () => {
+  await send([event(), event({ n: "error" }), event({ n: "pageview" }), event({ n: "report_submitted" })]);
+  const r = (await (await call("GET", "/api/schema")).json()) as { tables: object; events_last_7_days: { name: string }[] };
+  expect(Object.keys(r.tables).sort()).toEqual(["events", "top_days", "visitors", "visits"]);
+  expect(r.events_last_7_days.map((e) => e.name).sort()).toEqual(["error", "pageview", "report_submitted"]);
 });
 
 it("retention deletes only what is past the limit, and nothing on a bad setting", async () => {

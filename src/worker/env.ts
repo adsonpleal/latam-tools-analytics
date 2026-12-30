@@ -5,6 +5,7 @@ export type Env = {
   ADMIN_EMAIL?: string;
   FIREBASE_PROJECT: string;
   RETENTION_DAYS: string;
+  CLICK_RETENTION_DAYS: string;
   ALLOW_LOCALHOST: string;
   /** Absent until `pnpm agent-token` runs; agents are simply refused until then. */
   AGENT_TOKEN?: string;
