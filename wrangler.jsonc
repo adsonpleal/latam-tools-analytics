@@ -40,6 +40,8 @@
     "FIREBASE_PROJECT": "issues-latam-tools",
     // D1 stops accepting writes at 10 GB, so events cannot be kept forever.
     "RETENTION_DAYS": "395",
+    // Clicks are 97% of the volume. What outlives them is their daily total, in `top_days`.
+    "CLICK_RETENTION_DAYS": "30",
     // "1" only in .dev.vars: accepts events from http://localhost as project `dev`.
     "ALLOW_LOCALHOST": "0"
   },

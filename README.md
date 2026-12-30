@@ -63,9 +63,21 @@ agent token. D1 has no read-only role, so `src/worker/sql.ts` runs every query i
 
 `lt_id` is a random UUID in a cookie of the parent domain, so it is the same on every site. It
 exists only after the visitor accepts the notice, and the answer is also shared: asked once, valid
-everywhere. Refusing deletes the id. No IP address is stored. Events are deleted after 395 days.
+everywhere. Refusing deletes the id. No IP address is stored. Clicks are deleted after 30 days, everything else
+after 395.
 
 A report on the issue board carries the id, which is what ties a card to what happened before it.
+
+## What is stored
+
+| Table | One row per | Kept |
+|---|---|---|
+| `events` | thing somebody did. 97% are clicks, so filter by `name` | 395 days, clicks 30 |
+| `visits` | session, project and hour, with its counts. Written along with the events | 395 days |
+| `top_days` | page or button, per day: the 300 most used of each project. Added every night | 395 days |
+| `visitors` | person | 395 days after the last visit |
+
+Panels read `visits` and `top_days`. A query over all of `events` can overload the database.
 
 ## Development
 

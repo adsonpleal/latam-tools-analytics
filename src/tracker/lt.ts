@@ -44,6 +44,8 @@ declare global {
 const SESSION_COOKIE = "lt_sid";
 const SESSION_IDLE = 30 * 60;
 const FLUSH_MS = 2000;
+/** Clicks are 97% of everything and nobody is waiting for them, so they travel together. */
+const CLICK_FLUSH_MS = 15_000;
 const MAX_QUEUE = 200;
 const MAX_ERRORS = 20;
 
@@ -82,6 +84,7 @@ function start(script: HTMLScriptElement): void {
   // throws it away, and leaving without answering loses it.
   let queue: WireEvent[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let due = 0;
 
   /** A hash is a route only in the `#/` style. Any other is private to the page and stays there. */
   const route = () => (location.hash.startsWith("#/") ? location.hash.replace(/\?.*/, "") : "");
@@ -97,12 +100,27 @@ function start(script: HTMLScriptElement): void {
       writeCookie(SESSION_COOKIE, session, SESSION_IDLE); // every event pushes the end 30 min away
     }
     const d = props && JSON.stringify(props).length > MAX_PROPS ? { truncated: true } : props;
-    queue.push({ i: crypto.randomUUID(), n: name, t: Date.now(), p: path(), ...page, ...(d ? { d } : {}) });
-    if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
+    const last = queue.at(-1);
+    if (name === "click" && last?.n === "click" && last.p === path() && isRepeat(last.d, d)) {
+      last.d = { ...last.d, n: Number(last.d?.["n"] ?? 1) + 1 };
+    } else {
+      queue.push({ i: crypto.randomUUID(), n: name, t: Date.now(), p: path(), ...page, ...(d ? { d } : {}) });
+      if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
+    }
     if (answer !== "yes") return;
     if (queue.length >= 20) flush();
-    else timer ??= setTimeout(flush, FLUSH_MS);
+    else {
+      const wait = name === "click" ? CLICK_FLUSH_MS : FLUSH_MS;
+      if (timer !== undefined && due <= Date.now() + wait) return;
+      clearTimeout(timer);
+      due = Date.now() + wait;
+      timer = setTimeout(flush, wait);
+    }
   }
+
+  /** The same button pressed again: one event that counts, `n`, instead of a row per press. */
+  const isRepeat = (before: WireEvent["d"], now: WireEvent["d"]) =>
+    JSON.stringify({ ...before, n: undefined }) === JSON.stringify({ ...now, n: undefined });
 
   function decide(accepted: boolean) {
     writeCookie(CONSENT_COOKIE, accepted ? "yes" : "no", COOKIE_MAX_AGE);
@@ -138,13 +156,15 @@ function start(script: HTMLScriptElement): void {
         body = encode(batch);
       }
       // text/plain keeps this a "simple" request: no preflight, so half the round trips.
-      fetch(endpoint, { method: "POST", body, keepalive: true, credentials: "include", headers: { "Content-Type": "text/plain" } }).catch(
-        () => {
-          // Offline, or blocked. Back to the queue for the next event to carry; the ids make a
-          // duplicate harmless.
+      fetch(endpoint, { method: "POST", body, keepalive: true, credentials: "include", headers: { "Content-Type": "text/plain" } })
+        .then((r) => {
+          if (r.status >= 500) throw new Error(`HTTP ${r.status}`);
+        })
+        .catch(() => {
+          // Offline, blocked, or the database was busy. Back to the queue for the next event to
+          // carry; the ids make a duplicate harmless.
           queue = [...batch, ...queue].slice(-MAX_QUEUE);
-        },
-      );
+        });
     }
   }
   const encode = (e: WireEvent[]) => JSON.stringify({ v: visitor, s: session, now: Date.now(), e } satisfies WireBatch);
@@ -224,7 +244,8 @@ function start(script: HTMLScriptElement): void {
   function error(message: unknown, source: string, stack: unknown) {
     const text = String(message ?? "").slice(0, 300);
     // "Script error." is the browser hiding somebody else's script: nothing there to fix.
-    if (!text || text === "Script error." || ++errors > MAX_ERRORS) return;
+    // "ResizeObserver loop…" is the browser postponing a layout by one frame: nothing broke.
+    if (!text || text === "Script error." || text.startsWith("ResizeObserver loop") || ++errors > MAX_ERRORS) return;
     push("error", { message: text, source, stack: String(stack ?? "").slice(0, 1500) });
   }
   addEventListener("error", (ev) =>

@@ -14,7 +14,7 @@ const LABEL: Record<string, string> = {
 function Detail({ e }: { e: TimelineEvent }) {
   const p = e.props;
   if (e.name === "pageview") return <>{toText(e.path)}</>;
-  if (e.name === "click") return <>“{toText(p["text"])}”</>;
+  if (e.name === "click") return <>{`“${toText(p["text"])}”${p["n"] ? ` × ${toText(p["n"])}` : ""}`}</>;
   if (e.name === "change") return <>{`${toText(p["field"])} = ${toText(p["value"])}`}</>;
   if (e.name !== "error") return <code>{JSON.stringify(p)}</code>;
   return (

@@ -14,6 +14,7 @@ import { collapsePath, parseUserAgent } from "./normalize";
 
 const NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 
 /** CORS headers for one of our sites, or null for anybody else. Shared by both public routes. */
 function welcome(request: Request, env: Env) {
@@ -91,15 +92,21 @@ export async function ingest(request: Request, env: Env, now = Date.now()): Prom
     // The browser's clock can be off by years, but the DISTANCE between two of its readings is
     // right, so each event is placed relative to the moment the batch was sent.
     const age = Math.min(Math.max(batch.now - e.t, 0), DAY);
+    const ts = Math.round(now - age);
     const pageview = e.n === "pageview";
+    const clicks = e.n === "click" ? pressesOf(e.d) : 0;
+    const referrer = pageview ? str(e.r, 512) : null;
     rows.push({
       id: e.i,
-      ts: Math.round(now - age),
+      ts,
+      hour: ts - (ts % HOUR),
+      clicks,
+      host: outsideHost(referrer),
       name: e.n,
       path: collapsePath(str(e.p, 2048) ?? ""),
       url: pageview ? str(e.u, 2048) : null,
-      referrer: pageview ? str(e.r, 512) : null,
-      props: propsOf(e.d),
+      referrer,
+      props: propsOf(e.d, clicks),
     });
   }
 
@@ -108,6 +115,21 @@ export async function ingest(request: Request, env: Env, now = Date.now()): Prom
     // One bound parameter carrying the whole batch: D1 allows 100 per statement, and a row per
     // placeholder would hit that at seven events.
     await env.DB.batch([
+      // Before the events themselves, which is how it can tell a retried one from a new one.
+      env.DB.prepare(
+        `INSERT INTO visits
+           (ts, project, session_id, visitor_id, country, device, browser, os, referrer, pageviews, clicks, errors)
+         SELECT value->>'hour', ?2, ?4, ?3, ?5, ?6, ?7, ?8, MAX(value->>'host'),
+                SUM(value->>'name' = 'pageview'), SUM(value->>'clicks'), SUM(value->>'name' = 'error')
+         FROM json_each(?1)
+         WHERE NOT EXISTS (SELECT 1 FROM events WHERE id = value->>'id')
+         GROUP BY value->>'hour'
+         ON CONFLICT DO UPDATE SET
+           referrer = COALESCE(referrer, excluded.referrer),
+           pageviews = pageviews + excluded.pageviews,
+           clicks = clicks + excluded.clicks,
+           errors = errors + excluded.errors`,
+      ).bind(JSON.stringify(rows), project, batch.v, batch.s, country, ua.device, ua.browser, ua.os),
       env.DB.prepare(
         `INSERT OR IGNORE INTO events
            (id, ts, project, name, visitor_id, session_id, path, url, referrer, country, device, browser, os, props)
@@ -150,8 +172,20 @@ function str(value: unknown, max: number): string | null {
   return typeof value === "string" && value ? value.slice(0, max) : null;
 }
 
-function propsOf(value: unknown): string {
+/** How many times it was pressed in a row. Bounded, because anybody can write any number here. */
+function pressesOf(props: Record<string, unknown> | undefined): number {
+  const n = props?.["n"];
+  return typeof n === "number" && Number.isInteger(n) && n > 1 ? Math.min(n, 1000) : 1;
+}
+
+/** The site somebody came from, unless it is one of ours. */
+function outsideHost(referrer: string | null): string | null {
+  const host = referrer?.split("//")[1]?.split("/")[0]?.toLowerCase();
+  return host && host !== ROOT_DOMAIN && !host.endsWith(`.${ROOT_DOMAIN}`) ? host : null;
+}
+
+function propsOf(value: unknown, clicks: number): string {
   if (!value || typeof value !== "object" || Array.isArray(value)) return "{}";
-  const json = JSON.stringify(value);
+  const json = JSON.stringify(clicks ? { ...value, n: clicks > 1 ? clicks : undefined } : value);
   return json.length <= MAX_PROPS ? json : '{"truncated":true}';
 }
